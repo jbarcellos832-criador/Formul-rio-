@@ -177,10 +177,13 @@ Deno.serve(async (req) => {
     return jsonResponse({ ok: false, error: "invalid_json" }, 400);
   }
 
-  const { title, price, quantity, description, imageBase64 } = payload;
-  if (!title || !price || !quantity || !imageBase64) {
+  const { title: rawTitle, price, quantity, description, imageBase64 } = payload;
+  if (!rawTitle || !price || !quantity || !imageBase64) {
     return jsonResponse({ ok: false, error: "missing_fields" }, 400);
   }
+  // Mercado Livre rejects titles over 60 characters with a generic
+  // "[title] invalid for requested call" error, so trim defensively.
+  const title = rawTitle.trim().slice(0, 60).trim();
 
   try {
     const accessToken = await getValidAccessToken(user.id);
