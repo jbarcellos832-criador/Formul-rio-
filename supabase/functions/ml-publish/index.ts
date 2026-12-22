@@ -206,6 +206,10 @@ Deno.serve(async (req) => {
         listing_type_id: "gold_special",
         condition: "new",
         pictures: [{ id: pictureId }],
+        // Frete grátis ajuda a competir pela posição de destaque quando o
+        // produto cai num catálogo compartilhado do ML (vários vendedores
+        // no mesmo anúncio) — é um dos fatores que pesam nessa disputa.
+        shipping: { mode: "me2", free_shipping: true },
       }),
     });
 
@@ -228,7 +232,18 @@ Deno.serve(async (req) => {
       });
     }
 
-    return jsonResponse({ ok: true, id: item.id, permalink: item.permalink });
+    // O ML pode juntar esse anúncio num catálogo compartilhado com outros
+    // vendedores (campo catalog_listing / catalog_product_id na resposta).
+    // Avisa o front-end pra mostrar isso pro vendedor, em vez dele só
+    // descobrir depois que outro vendedor está ganhando a posição.
+    const catalogMatched = Boolean(item.catalog_listing || item.catalog_product_id);
+
+    return jsonResponse({
+      ok: true,
+      id: item.id,
+      permalink: item.permalink,
+      catalogMatched,
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : "unknown_error";
     console.log("ml-publish error:", message);
