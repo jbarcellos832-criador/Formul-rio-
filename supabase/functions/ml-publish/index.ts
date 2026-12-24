@@ -113,17 +113,29 @@ async function predictCategory(title: string, accessToken: string) {
   if (!Array.isArray(results) || results.length === 0) {
     throw new Error("category_not_found");
   }
-  return results[0].category_id as string;
+  return {
+    categoryId: results[0].category_id as string,
+    domainId: results[0].domain_id as string | undefined,
+  };
 }
 
 // Em categorias de catálogo obrigatório, o ML recusa título livre com
 // "The fields [title] are invalid for requested call". Procura um produto
 // de catálogo compatível pra publicar vinculado a ele em vez de usar título.
-async function searchCatalogProductId(query: string, categoryId: string, accessToken: string) {
-  const res = await fetch(
-    `https://api.mercadolibre.com/products/search?status=active&site_id=MLB&category_id=${categoryId}&q=${encodeURIComponent(query)}`,
-    { headers: { Authorization: `Bearer ${accessToken}` } },
-  );
+// domain_id é o filtro mais confiável aqui — category_id sozinho costuma
+// não bater com nada mesmo quando existe produto de catálogo compatível.
+async function searchCatalogProductId(
+  query: string,
+  { categoryId, domainId }: { categoryId: string; domainId?: string },
+  accessToken: string,
+) {
+  const params = new URLSearchParams({ status: "active", site_id: "MLB", q: query });
+  if (domainId) params.set("domain_id", domainId);
+  else params.set("category_id", categoryId);
+
+  const res = await fetch(`https://api.mercadolibre.com/products/search?${params}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
   if (!res.ok) {
     console.log("ML catalog search failed:", await res.text());
     return null;
@@ -133,16 +145,20 @@ async function searchCatalogProductId(query: string, categoryId: string, accessT
   return results.length ? (results[0].id as string) : null;
 }
 
-async function findCatalogProductId(title: string, categoryId: string, accessToken: string) {
+async function findCatalogProductId(
+  title: string,
+  category: { categoryId: string; domainId?: string },
+  accessToken: string,
+) {
   // A busca pelo título completo (otimizado pra SEO, cheio de palavras-chave)
   // costuma não achar nada no catálogo — tenta de novo só com as primeiras
   // palavras, que tendem a ser o nome real do produto.
-  const fullMatch = await searchCatalogProductId(title, categoryId, accessToken);
+  const fullMatch = await searchCatalogProductId(title, category, accessToken);
   if (fullMatch) return fullMatch;
 
   const shortQuery = title.split(/\s+/).slice(0, 4).join(" ");
   if (shortQuery && shortQuery !== title) {
-    return await searchCatalogProductId(shortQuery, categoryId, accessToken);
+    return await searchCatalogProductId(shortQuery, category, accessToken);
   }
   return null;
 }
@@ -234,7 +250,8 @@ Deno.serve(async (req) => {
 
   try {
     const accessToken = await getValidAccessToken(user.id);
-    const categoryId = await predictCategory(title, accessToken);
+    const category = await predictCategory(title, accessToken);
+    const categoryId = category.categoryId;
     const pictureIds = await Promise.all(
       imageList.slice(0, 10).map((img) => uploadPicture(img, accessToken)),
     );
@@ -268,7 +285,7 @@ Deno.serve(async (req) => {
       // Categoria de catálogo obrigatório: tenta de novo vinculado a um
       // produto do catálogo do ML, em vez de usar o título livre.
       if (isTitleInvalidError(errBody)) {
-        const catalogProductId = await findCatalogProductId(title, categoryId, accessToken);
+        const catalogProductId = await findCatalogProductId(title, category, accessToken);
         if (catalogProductId) {
           itemRes = await fetch("https://api.mercadolibre.com/items", {
             method: "POST",
