@@ -297,8 +297,11 @@ Deno.serve(async (req) => {
 
       // Categoria de catálogo obrigatório: tenta de novo vinculado a um
       // produto do catálogo do ML, em vez de usar o título livre.
-      if (isTitleInvalidError(lastErrBody)) {
-        const catalogProductId = await findCatalogProductId(title, category, accessToken, catalogTrace);
+      const titleInvalidOnFirstTry = isTitleInvalidError(lastErrBody);
+      let foundCatalogProductId: string | null = null;
+      if (titleInvalidOnFirstTry) {
+        foundCatalogProductId = await findCatalogProductId(title, category, accessToken, catalogTrace);
+        const catalogProductId = foundCatalogProductId;
         if (catalogProductId) {
           itemRes = await fetch("https://api.mercadolibre.com/items", {
             method: "POST",
@@ -347,7 +350,7 @@ Deno.serve(async (req) => {
         const traceSuffix = catalogTrace.length ? ` | catálogo: ${catalogTrace.join("; ")}` : "";
         // Prova direta: mostra se a detecção reconheceu o erro de título,
         // pra descartar de vez qualquer dúvida sem precisar de logs.
-        const debugSuffix = ` | debug: isTitleInvalid=${isTitleInvalidError(lastErrBody)} category=${categoryId} domain=${category.domainId ?? "none"}`;
+        const debugSuffix = ` | debug: titleInvalidOnFirstTry=${titleInvalidOnFirstTry} catalogTraceLen=${catalogTrace.length} foundCatalogProductId=${foundCatalogProductId ?? "null"} category=${categoryId} domain=${category.domainId ?? "none"}`;
         console.log("ML item creation failed:", lastErrBody, traceSuffix, debugSuffix);
         return jsonResponse(
           { ok: false, error: "item_creation_failed", detail: lastErrBody + traceSuffix + debugSuffix },
