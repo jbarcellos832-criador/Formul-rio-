@@ -168,11 +168,9 @@ async function findCatalogProductId(
 }
 
 function isTitleInvalidError(errBody: string) {
-  // ML's real message is `"error":"The fields [title] are invalid for
-  // requested call."` — "title" appears in brackets, not quoted, so the
-  // previous check (`"title"` with quotes) never matched this and the
-  // catalog-lookup retry never ran.
-  return /\[title\]/i.test(errBody) && /invalid/i.test(errBody);
+  // Checagem bem permissiva: só exige que a palavra "title" e a palavra
+  // "invalid" apareçam em qualquer formato/posição no corpo do erro.
+  return /title/i.test(errBody) && /invalid/i.test(errBody);
 }
 
 // Some categories require extra top-level attributes (e.g. "family_name",
@@ -350,7 +348,8 @@ Deno.serve(async (req) => {
         const traceSuffix = catalogTrace.length ? ` | catálogo: ${catalogTrace.join("; ")}` : "";
         // Prova direta: mostra se a detecção reconheceu o erro de título,
         // pra descartar de vez qualquer dúvida sem precisar de logs.
-        const debugSuffix = ` | debug: titleInvalidOnFirstTry=${titleInvalidOnFirstTry} catalogTraceLen=${catalogTrace.length} foundCatalogProductId=${foundCatalogProductId ?? "null"} category=${categoryId} domain=${category.domainId ?? "none"}`;
+        const codes = Array.from(lastErrBody).slice(60, 100).map((c) => c.charCodeAt(0)).join(",");
+        const debugSuffix = ` | debug: titleInvalidOnFirstTry=${titleInvalidOnFirstTry} catalogTraceLen=${catalogTrace.length} foundCatalogProductId=${foundCatalogProductId ?? "null"} category=${categoryId} domain=${category.domainId ?? "none"} codes=${codes}`;
         console.log("ML item creation failed:", lastErrBody, traceSuffix, debugSuffix);
         return jsonResponse(
           { ok: false, error: "item_creation_failed", detail: lastErrBody + traceSuffix + debugSuffix },
