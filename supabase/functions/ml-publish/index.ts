@@ -134,6 +134,18 @@ function isTitleInvalidError(errBody: string) {
   return errBody.includes('"title"') && /invalid/i.test(errBody);
 }
 
+// Some categories require extra top-level attributes (e.g. "family_name",
+// used by ML to group item variations) that aren't part of our normal
+// payload. ML reports these as "body.required_fields" with the missing
+// names inside brackets, e.g. "[family_name]" — pull them out so we can
+// retry once with a sensible default value for each.
+function extractMissingBodyFields(errBody: string): string[] {
+  if (!errBody.includes("body.required_fields")) return [];
+  const match = errBody.match(/\[([a-zA-Z0-9_, ]+)\]"\s*\}/);
+  if (!match) return [];
+  return match[1].split(",").map((s) => s.trim()).filter(Boolean);
+}
+
 function dataUrlToBlob(dataUrl: string) {
   const [header, base64] = dataUrl.split(",");
   const mimeMatch = header.match(/data:(.*);base64/);
@@ -252,6 +264,32 @@ Deno.serve(async (req) => {
               category_id: categoryId,
               catalog_product_id: catalogProductId,
               catalog_listing: true,
+            }),
+          });
+        }
+      }
+
+      // Categoria pede atributos extras no corpo (ex: "family_name") que
+      // não mandamos por padrão — completa com o título e tenta de novo.
+      if (!itemRes.ok) {
+        const retryErrBody = itemRes.bodyUsed ? errBody : await itemRes.text();
+        const missingFields = extractMissingBodyFields(retryErrBody);
+        if (missingFields.length) {
+          const extraAttributes = missingFields.map((field) => ({
+            id: field.toUpperCase(),
+            value_name: title,
+          }));
+          itemRes = await fetch("https://api.mercadolibre.com/items", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              ...baseItemBody,
+              title,
+              category_id: categoryId,
+              attributes: extraAttributes,
             }),
           });
         }
