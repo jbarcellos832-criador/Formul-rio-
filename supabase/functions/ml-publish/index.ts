@@ -168,7 +168,11 @@ async function findCatalogProductId(
 }
 
 function isTitleInvalidError(errBody: string) {
-  return errBody.includes('"title"') && /invalid/i.test(errBody);
+  // ML's real message is `"error":"The fields [title] are invalid for
+  // requested call."` — "title" appears in brackets, not quoted, so the
+  // previous check (`"title"` with quotes) never matched this and the
+  // catalog-lookup retry never ran.
+  return /\[title\]/i.test(errBody) && /invalid/i.test(errBody);
 }
 
 // Some categories require extra top-level attributes (e.g. "family_name",
