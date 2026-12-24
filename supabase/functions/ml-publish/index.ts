@@ -167,12 +167,6 @@ async function findCatalogProductId(
   return null;
 }
 
-function isTitleInvalidError(errBody: string) {
-  // Checagem bem permissiva: só exige que a palavra "title" e a palavra
-  // "invalid" apareçam em qualquer formato/posição no corpo do erro.
-  return /title/i.test(errBody) && /invalid/i.test(errBody);
-}
-
 // Some categories require extra top-level attributes (e.g. "family_name",
 // used by ML to group item variations) that aren't part of our normal
 // payload. ML reports these as "body.required_fields" with the missing
@@ -295,7 +289,7 @@ Deno.serve(async (req) => {
 
       // Categoria de catálogo obrigatório: tenta de novo vinculado a um
       // produto do catálogo do ML, em vez de usar o título livre.
-      const titleInvalidOnFirstTry = isTitleInvalidError(lastErrBody);
+      const titleInvalidOnFirstTry = /title/i.test(lastErrBody) && /invalid/i.test(lastErrBody);
       let foundCatalogProductId: string | null = null;
       if (titleInvalidOnFirstTry) {
         foundCatalogProductId = await findCatalogProductId(title, category, accessToken, catalogTrace);
