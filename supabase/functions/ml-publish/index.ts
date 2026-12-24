@@ -288,12 +288,16 @@ Deno.serve(async (req) => {
     });
 
     if (!itemRes.ok) {
-      const errBody = await itemRes.text();
+      // Guarda sempre o texto de erro da tentativa mais recente — nunca
+      // reaproveita um corpo de uma resposta anterior (bug anterior: ao
+      // cair no erro final, às vezes mostrava a mensagem da 1ª tentativa
+      // em vez da última, escondendo o motivo real de falhas seguintes).
+      let lastErrBody = await itemRes.text();
       const catalogTrace: string[] = [];
 
       // Categoria de catálogo obrigatório: tenta de novo vinculado a um
       // produto do catálogo do ML, em vez de usar o título livre.
-      if (isTitleInvalidError(errBody)) {
+      if (isTitleInvalidError(lastErrBody)) {
         const catalogProductId = await findCatalogProductId(title, category, accessToken, catalogTrace);
         if (catalogProductId) {
           itemRes = await fetch("https://api.mercadolibre.com/items", {
@@ -309,14 +313,14 @@ Deno.serve(async (req) => {
               catalog_listing: true,
             }),
           });
+          if (!itemRes.ok) lastErrBody = await itemRes.text();
         }
       }
 
       // Categoria pede atributos extras no corpo (ex: "family_name") que
       // não mandamos por padrão — completa com o título e tenta de novo.
       if (!itemRes.ok) {
-        const retryErrBody = itemRes.bodyUsed ? errBody : await itemRes.text();
-        const missingFields = extractMissingBodyFields(retryErrBody);
+        const missingFields = extractMissingBodyFields(lastErrBody);
         if (missingFields.length) {
           // ML asks for these as literal top-level body properties (not
           // nested under "attributes"), e.g. { ..., "family_name": "..." }.
@@ -335,15 +339,15 @@ Deno.serve(async (req) => {
               ...extraFields,
             }),
           });
+          if (!itemRes.ok) lastErrBody = await itemRes.text();
         }
       }
 
       if (!itemRes.ok) {
-        const finalErrBody = itemRes.bodyUsed ? errBody : await itemRes.text();
         const traceSuffix = catalogTrace.length ? ` | catálogo: ${catalogTrace.join("; ")}` : "";
-        console.log("ML item creation failed:", finalErrBody, traceSuffix);
+        console.log("ML item creation failed:", lastErrBody, traceSuffix);
         return jsonResponse(
-          { ok: false, error: "item_creation_failed", detail: finalErrBody + traceSuffix },
+          { ok: false, error: "item_creation_failed", detail: lastErrBody + traceSuffix },
           502,
         );
       }
