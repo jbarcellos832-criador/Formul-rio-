@@ -184,6 +184,7 @@ Deno.serve(async (req) => {
     quantity?: number;
     description?: string;
     imageBase64?: string;
+    images?: string[];
   };
   try {
     payload = await req.json();
@@ -191,8 +192,11 @@ Deno.serve(async (req) => {
     return jsonResponse({ ok: false, error: "invalid_json" }, 400);
   }
 
-  const { title: rawTitle, price, quantity, description, imageBase64 } = payload;
-  if (!rawTitle || !price || !quantity || !imageBase64) {
+  const { title: rawTitle, price, quantity, description, imageBase64, images } = payload;
+  // Painel sends a list of data URLs under "images"; keep imageBase64 as a
+  // fallback for older callers that still send a single image.
+  const imageList = (images && images.length ? images : imageBase64 ? [imageBase64] : []);
+  if (!rawTitle || !price || !quantity || !imageList.length) {
     return jsonResponse({ ok: false, error: "missing_fields" }, 400);
   }
   // Mercado Livre rejects titles over 60 characters with a generic
@@ -202,7 +206,9 @@ Deno.serve(async (req) => {
   try {
     const accessToken = await getValidAccessToken(user.id);
     const categoryId = await predictCategory(title, accessToken);
-    const pictureId = await uploadPicture(imageBase64, accessToken);
+    const pictureIds = await Promise.all(
+      imageList.slice(0, 10).map((img) => uploadPicture(img, accessToken)),
+    );
 
     const baseItemBody = {
       price,
@@ -211,7 +217,7 @@ Deno.serve(async (req) => {
       buying_mode: "buy_it_now",
       listing_type_id: "gold_special",
       condition: "new",
-      pictures: [{ id: pictureId }],
+      pictures: pictureIds.map((id) => ({ id })),
       // Frete grátis ajuda a competir pela posição de destaque quando o
       // produto cai num catálogo compartilhado do ML (vários vendedores
       // no mesmo anúncio) — é um dos fatores que pesam nessa disputa.
