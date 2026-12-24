@@ -120,6 +120,24 @@ async function predictCategory(title: string, accessToken: string) {
   return results[0].category_id as string;
 }
 
+// Em categorias de catálogo obrigatório, o ML recusa título livre com
+// "The fields [title] are invalid for requested call". Procura um produto
+// de catálogo compatível pra publicar vinculado a ele em vez de usar título.
+async function findCatalogProductId(title: string, categoryId: string, accessToken: string) {
+  const res = await fetch(
+    `https://api.mercadolibre.com/products/search?status=active&site_id=MLB&category_id=${categoryId}&q=${encodeURIComponent(title)}`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+  if (!res.ok) return null;
+  const data = await res.json();
+  const results = data.results || [];
+  return results.length ? (results[0].id as string) : null;
+}
+
+function isTitleInvalidError(errBody: string) {
+  return errBody.includes('"title"') && /invalid/i.test(errBody);
+}
+
 function dataUrlToBlob(dataUrl: string) {
   const [header, base64] = dataUrl.split(",");
   const mimeMatch = header.match(/data:(.*);base64/);
@@ -190,33 +208,58 @@ Deno.serve(async (req) => {
     const categoryId = await predictCategory(title, accessToken);
     const pictureId = await uploadPicture(imageBase64, accessToken);
 
-    const itemRes = await fetch("https://api.mercadolibre.com/items", {
+    const baseItemBody = {
+      price,
+      currency_id: "BRL",
+      available_quantity: quantity,
+      buying_mode: "buy_it_now",
+      listing_type_id: "gold_special",
+      condition: "new",
+      pictures: [{ id: pictureId }],
+      // Frete grátis ajuda a competir pela posição de destaque quando o
+      // produto cai num catálogo compartilhado do ML (vários vendedores
+      // no mesmo anúncio) — é um dos fatores que pesam nessa disputa.
+      shipping: { mode: "me2", free_shipping: true },
+    };
+
+    let itemRes = await fetch("https://api.mercadolibre.com/items", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${accessToken}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({
-        title,
-        category_id: categoryId,
-        price,
-        currency_id: "BRL",
-        available_quantity: quantity,
-        buying_mode: "buy_it_now",
-        listing_type_id: "gold_special",
-        condition: "new",
-        pictures: [{ id: pictureId }],
-        // Frete grátis ajuda a competir pela posição de destaque quando o
-        // produto cai num catálogo compartilhado do ML (vários vendedores
-        // no mesmo anúncio) — é um dos fatores que pesam nessa disputa.
-        shipping: { mode: "me2", free_shipping: true },
-      }),
+      body: JSON.stringify({ ...baseItemBody, title, category_id: categoryId }),
     });
 
     if (!itemRes.ok) {
       const errBody = await itemRes.text();
-      console.log("ML item creation failed:", errBody);
-      return jsonResponse({ ok: false, error: "item_creation_failed", detail: errBody }, 502);
+
+      // Categoria de catálogo obrigatório: tenta de novo vinculado a um
+      // produto do catálogo do ML, em vez de usar o título livre.
+      if (isTitleInvalidError(errBody)) {
+        const catalogProductId = await findCatalogProductId(title, categoryId, accessToken);
+        if (catalogProductId) {
+          itemRes = await fetch("https://api.mercadolibre.com/items", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${accessToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              ...baseItemBody,
+              category_id: categoryId,
+              catalog_product_id: catalogProductId,
+              catalog_listing: true,
+            }),
+          });
+        }
+      }
+
+      if (!itemRes.ok) {
+        const finalErrBody = itemRes.bodyUsed ? errBody : await itemRes.text();
+        console.log("ML item creation failed:", finalErrBody);
+        return jsonResponse({ ok: false, error: "item_creation_failed", detail: finalErrBody }, 502);
+      }
     }
 
     const item = await itemRes.json();
