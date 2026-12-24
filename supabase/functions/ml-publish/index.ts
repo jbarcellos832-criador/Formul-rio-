@@ -128,6 +128,7 @@ async function searchCatalogProductId(
   query: string,
   { categoryId, domainId }: { categoryId: string; domainId?: string },
   accessToken: string,
+  trace: string[],
 ) {
   const params = new URLSearchParams({ status: "active", site_id: "MLB", q: query });
   if (domainId) params.set("domain_id", domainId);
@@ -137,11 +138,13 @@ async function searchCatalogProductId(
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   if (!res.ok) {
-    console.log("ML catalog search failed:", await res.text());
+    const body = await res.text();
+    trace.push(`q="${query}" -> HTTP ${res.status}: ${body.slice(0, 200)}`);
     return null;
   }
   const data = await res.json();
   const results = data.results || [];
+  trace.push(`q="${query}" -> ${results.length} resultado(s)`);
   return results.length ? (results[0].id as string) : null;
 }
 
@@ -149,16 +152,17 @@ async function findCatalogProductId(
   title: string,
   category: { categoryId: string; domainId?: string },
   accessToken: string,
+  trace: string[],
 ) {
   // A busca pelo título completo (otimizado pra SEO, cheio de palavras-chave)
   // costuma não achar nada no catálogo — tenta de novo só com as primeiras
   // palavras, que tendem a ser o nome real do produto.
-  const fullMatch = await searchCatalogProductId(title, category, accessToken);
+  const fullMatch = await searchCatalogProductId(title, category, accessToken, trace);
   if (fullMatch) return fullMatch;
 
   const shortQuery = title.split(/\s+/).slice(0, 4).join(" ");
   if (shortQuery && shortQuery !== title) {
-    return await searchCatalogProductId(shortQuery, category, accessToken);
+    return await searchCatalogProductId(shortQuery, category, accessToken, trace);
   }
   return null;
 }
@@ -281,11 +285,12 @@ Deno.serve(async (req) => {
 
     if (!itemRes.ok) {
       const errBody = await itemRes.text();
+      const catalogTrace: string[] = [];
 
       // Categoria de catálogo obrigatório: tenta de novo vinculado a um
       // produto do catálogo do ML, em vez de usar o título livre.
       if (isTitleInvalidError(errBody)) {
-        const catalogProductId = await findCatalogProductId(title, category, accessToken);
+        const catalogProductId = await findCatalogProductId(title, category, accessToken, catalogTrace);
         if (catalogProductId) {
           itemRes = await fetch("https://api.mercadolibre.com/items", {
             method: "POST",
@@ -331,8 +336,12 @@ Deno.serve(async (req) => {
 
       if (!itemRes.ok) {
         const finalErrBody = itemRes.bodyUsed ? errBody : await itemRes.text();
-        console.log("ML item creation failed:", finalErrBody);
-        return jsonResponse({ ok: false, error: "item_creation_failed", detail: finalErrBody }, 502);
+        const traceSuffix = catalogTrace.length ? ` | catálogo: ${catalogTrace.join("; ")}` : "";
+        console.log("ML item creation failed:", finalErrBody, traceSuffix);
+        return jsonResponse(
+          { ok: false, error: "item_creation_failed", detail: finalErrBody + traceSuffix },
+          502,
+        );
       }
     }
 
