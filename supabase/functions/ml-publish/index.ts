@@ -275,10 +275,10 @@ Deno.serve(async (req) => {
         const retryErrBody = itemRes.bodyUsed ? errBody : await itemRes.text();
         const missingFields = extractMissingBodyFields(retryErrBody);
         if (missingFields.length) {
-          const extraAttributes = missingFields.map((field) => ({
-            id: field.toUpperCase(),
-            value_name: title,
-          }));
+          // ML asks for these as literal top-level body properties (not
+          // nested under "attributes"), e.g. { ..., "family_name": "..." }.
+          const extraFields: Record<string, string> = {};
+          for (const field of missingFields) extraFields[field] = title;
           itemRes = await fetch("https://api.mercadolibre.com/items", {
             method: "POST",
             headers: {
@@ -289,7 +289,7 @@ Deno.serve(async (req) => {
               ...baseItemBody,
               title,
               category_id: categoryId,
-              attributes: extraAttributes,
+              ...extraFields,
             }),
           });
         }
