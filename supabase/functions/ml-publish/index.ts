@@ -345,9 +345,12 @@ Deno.serve(async (req) => {
 
       if (!itemRes.ok) {
         const traceSuffix = catalogTrace.length ? ` | catálogo: ${catalogTrace.join("; ")}` : "";
-        console.log("ML item creation failed:", lastErrBody, traceSuffix);
+        // Prova direta: mostra se a detecção reconheceu o erro de título,
+        // pra descartar de vez qualquer dúvida sem precisar de logs.
+        const debugSuffix = ` | debug: isTitleInvalid=${isTitleInvalidError(lastErrBody)} category=${categoryId} domain=${category.domainId ?? "none"}`;
+        console.log("ML item creation failed:", lastErrBody, traceSuffix, debugSuffix);
         return jsonResponse(
-          { ok: false, error: "item_creation_failed", detail: lastErrBody + traceSuffix },
+          { ok: false, error: "item_creation_failed", detail: lastErrBody + traceSuffix + debugSuffix },
           502,
         );
       }
