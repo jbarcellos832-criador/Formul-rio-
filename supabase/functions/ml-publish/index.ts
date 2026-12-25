@@ -288,11 +288,13 @@ Deno.serve(async (req) => {
       const catalogTrace: string[] = [];
 
       // Categoria de catálogo obrigatório: tenta de novo vinculado a um
-      // produto do catálogo do ML, em vez de usar o título livre.
-      const titleInvalidOnFirstTry = /title/i.test(lastErrBody) && /invalid/i.test(lastErrBody);
-      let foundCatalogProductId: string | null = null;
-      if (titleInvalidOnFirstTry) {
-        foundCatalogProductId = await findCatalogProductId(title, category, accessToken, catalogTrace);
+      // produto do catálogo do ML, em vez de usar o título livre. Sempre
+      // tenta essa busca em qualquer falha da 1ª tentativa — não depende
+      // mais de reconhecer o texto do erro (uma checagem por regex nesse
+      // texto mostrou resultado inconsistente em produção sem explicação
+      // encontrada; sempre tentar é mais simples e cobre o mesmo caso).
+      const foundCatalogProductId = await findCatalogProductId(title, category, accessToken, catalogTrace);
+      {
         const catalogProductId = foundCatalogProductId;
         if (catalogProductId) {
           itemRes = await fetch("https://api.mercadolibre.com/items", {
@@ -340,11 +342,7 @@ Deno.serve(async (req) => {
 
       if (!itemRes.ok) {
         const traceSuffix = catalogTrace.length ? ` | catálogo: ${catalogTrace.join("; ")}` : "";
-        // Prova direta: mostra se a detecção reconheceu o erro de título,
-        // pra descartar de vez qualquer dúvida sem precisar de logs.
-        const hasTitle = /title/i.test(lastErrBody);
-        const hasInvalid = /invalid/i.test(lastErrBody);
-        const debugSuffix = ` | debug: titleInvalidOnFirstTry=${titleInvalidOnFirstTry} len=${lastErrBody.length} hasTitle=${hasTitle} hasInvalid=${hasInvalid} RAW>>>${lastErrBody}<<<RAW catalogTraceLen=${catalogTrace.length} foundCatalogProductId=${foundCatalogProductId ?? "null"}`;
+        const debugSuffix = ` | debug: catalogTraceLen=${catalogTrace.length} foundCatalogProductId=${foundCatalogProductId ?? "null"}`;
         console.log("ML item creation failed:", lastErrBody, traceSuffix, debugSuffix);
         return jsonResponse(
           { ok: false, error: "item_creation_failed", detail: lastErrBody + traceSuffix + debugSuffix },
