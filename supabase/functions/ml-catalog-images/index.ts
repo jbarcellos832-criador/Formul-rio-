@@ -144,6 +144,24 @@ async function findImagesForTitle(title: string, accessToken: string) {
   return await getCatalogImages(catalogProductId, accessToken);
 }
 
+// Preço real mais barato entre anúncios individuais pro mesmo termo de
+// busca — a mesma busca usada no botão "Comprar no fornecedor" do painel,
+// pra manter o custo exibido consistente com o preço que ele vai achar lá.
+async function findLowestPrice(title: string, accessToken: string): Promise<number | null> {
+  const res = await fetch(
+    `https://api.mercadolibre.com/sites/MLB/search?q=${encodeURIComponent(title)}&limit=10`,
+    { headers: { Authorization: `Bearer ${accessToken}` } },
+  );
+  if (!res.ok) return null;
+  const data = await res.json();
+  const results = Array.isArray(data.results) ? data.results : [];
+  const prices = results
+    .map((r: { price?: number }) => r.price)
+    .filter((p: unknown): p is number => typeof p === "number" && p > 0);
+  if (!prices.length) return null;
+  return Math.min(...prices);
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: CORS_HEADERS });
 
@@ -179,12 +197,16 @@ Deno.serve(async (req) => {
     const accessToken = await getValidAccessToken(userData.user.id);
     const results = [];
     for (const title of titles) {
+      const t = String(title || "");
+      let images = null;
+      let lowestPrice = null;
       try {
-        const images = await findImagesForTitle(String(title || ""), accessToken);
-        results.push({ title, images });
-      } catch {
-        results.push({ title, images: null });
-      }
+        images = await findImagesForTitle(t, accessToken);
+      } catch { /* mantém null */ }
+      try {
+        lowestPrice = await findLowestPrice(t, accessToken);
+      } catch { /* mantém null */ }
+      results.push({ title, images, lowestPrice });
     }
     return jsonResponse({ ok: true, results });
   } catch (err) {
