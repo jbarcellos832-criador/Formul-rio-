@@ -123,43 +123,39 @@ async function findCatalogProductId(
   return null;
 }
 
-async function getCatalogImages(catalogProductId: string, accessToken: string) {
+async function getCatalogDetails(
+  catalogProductId: string,
+  accessToken: string,
+): Promise<{ images: string[] | null; buyBoxPrice: number | null }> {
   const res = await fetch(`https://api.mercadolibre.com/products/${catalogProductId}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
-  if (!res.ok) return null;
+  if (!res.ok) return { images: null, buyBoxPrice: null };
   const data = await res.json();
   const pictures = Array.isArray(data.pictures) ? data.pictures : [];
   const urls = pictures
     .map((p: { url?: string }) => p.url)
     .filter((u: unknown): u is string => typeof u === "string");
-  return urls.length ? urls : null;
+  // /sites/MLB/search (busca geral) está bloqueado pra apps de terceiros
+  // ("forbidden"), então usa o preço de quem está ganhando a buy box desse
+  // produto de catálogo agora como referência de preço real de mercado.
+  const buyBoxPrice =
+    data.buy_box_winner && typeof data.buy_box_winner.price === "number"
+      ? data.buy_box_winner.price
+      : null;
+  return { images: urls.length ? urls : null, buyBoxPrice };
 }
 
-async function findImagesForTitle(title: string, accessToken: string) {
+async function findDetailsForTitle(
+  title: string,
+  accessToken: string,
+): Promise<{ images: string[] | null; lowestPrice: number | null }> {
   const category = await predictCategory(title, accessToken);
-  if (!category) return null;
+  if (!category) return { images: null, lowestPrice: null };
   const catalogProductId = await findCatalogProductId(title, category, accessToken);
-  if (!catalogProductId) return null;
-  return await getCatalogImages(catalogProductId, accessToken);
-}
-
-// Preço real mais barato entre anúncios individuais pro mesmo termo de
-// busca — a mesma busca usada no botão "Comprar no fornecedor" do painel,
-// pra manter o custo exibido consistente com o preço que ele vai achar lá.
-async function findLowestPrice(title: string, accessToken: string): Promise<number | null> {
-  const res = await fetch(
-    `https://api.mercadolibre.com/sites/MLB/search?q=${encodeURIComponent(title)}&limit=10`,
-    { headers: { Authorization: `Bearer ${accessToken}` } },
-  );
-  if (!res.ok) return null;
-  const data = await res.json();
-  const results = Array.isArray(data.results) ? data.results : [];
-  const prices = results
-    .map((r: { price?: number }) => r.price)
-    .filter((p: unknown): p is number => typeof p === "number" && p > 0);
-  if (!prices.length) return null;
-  return Math.min(...prices);
+  if (!catalogProductId) return { images: null, lowestPrice: null };
+  const { images, buyBoxPrice } = await getCatalogDetails(catalogProductId, accessToken);
+  return { images, lowestPrice: buyBoxPrice };
 }
 
 Deno.serve(async (req) => {
@@ -201,10 +197,9 @@ Deno.serve(async (req) => {
       let images = null;
       let lowestPrice = null;
       try {
-        images = await findImagesForTitle(t, accessToken);
-      } catch { /* mantém null */ }
-      try {
-        lowestPrice = await findLowestPrice(t, accessToken);
+        const details = await findDetailsForTitle(t, accessToken);
+        images = details.images;
+        lowestPrice = details.lowestPrice;
       } catch { /* mantém null */ }
       results.push({ title, images, lowestPrice });
     }
