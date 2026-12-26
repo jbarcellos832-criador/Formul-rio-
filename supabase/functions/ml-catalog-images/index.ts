@@ -153,12 +153,25 @@ Deno.serve(async (req) => {
   const { data: userData, error: userError } = await adminClient.auth.getUser(token);
   if (userError || !userData.user) return jsonResponse({ ok: false, error: "unauthorized" }, 401);
 
-  let payload: { titles?: string[] };
+  let payload: { titles?: string[]; action?: string; results?: unknown };
   try {
     payload = await req.json();
   } catch {
     return jsonResponse({ ok: false, error: "invalid_json" }, 400);
   }
+
+  // Modo "save": o navegador manda o array final acumulado de todos os
+  // lotes e a própria função salva no storage usando o client admin (sem
+  // depender de política de RLS no bucket, que o navegador não tem).
+  if (payload.action === "save") {
+    const blob = new Blob([JSON.stringify(payload.results ?? [])], { type: "application/json" });
+    const { error: uploadError } = await adminClient.storage
+      .from("catalog-images")
+      .upload("results.json", blob, { upsert: true, contentType: "application/json" });
+    if (uploadError) return jsonResponse({ ok: false, error: uploadError.message }, 500);
+    return jsonResponse({ ok: true });
+  }
+
   const titles = Array.isArray(payload.titles) ? payload.titles.slice(0, 25) : [];
   if (!titles.length) return jsonResponse({ ok: false, error: "missing_titles" }, 400);
 
