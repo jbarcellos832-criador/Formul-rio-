@@ -19,6 +19,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SERVICE_ROLE_KEY = Deno.env.get("SERVICE_ROLE_KEY")!;
 const RESEND_API_KEY = Deno.env.get("RESEND_API_KEY")!;
+const ADMIN_ACCESS_KEY = Deno.env.get("ADMIN_ACCESS_KEY")!;
 const MAIL_FROM = Deno.env.get("MAIL_FROM") ?? "Split <onboarding@resend.dev>";
 const APP_LOGIN_URL = Deno.env.get("APP_LOGIN_URL") ?? "https://splitia.space/";
 
@@ -86,7 +87,7 @@ async function sendWelcomeEmail(to: string, name: string, password: string) {
 Deno.serve(async (req) => {
   if (req.method !== "POST") return respond("Method not allowed", 405);
 
-  if (req.headers.get("x-admin-key") !== SERVICE_ROLE_KEY) {
+  if (req.headers.get("x-admin-key") !== ADMIN_ACCESS_KEY) {
     return respond("Unauthorized", 401);
   }
 
